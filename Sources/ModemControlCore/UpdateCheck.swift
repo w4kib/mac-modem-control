@@ -84,6 +84,13 @@ public struct UpdateInfo: Equatable, Sendable, Identifiable {
 }
 
 public enum UpdateCheck {
+    /// Whether a release tag is a plain version (`v1.2.3`, `1.0.0-beta1`, `4.7`). Tags come from GitHub, and git
+    /// allows `$ ( ) ; | & ' "` and backticks in them; the installer pastes the tag into a bash script, so
+    /// anything else is never offered or installed.
+    public static func isSafeTag(_ tag: String) -> Bool {
+        tag.range(of: #"\A[vV]?[0-9]+(\.[0-9]+){0,3}(-[0-9A-Za-z][0-9A-Za-z.-]*)?\z"#, options: .regularExpression) != nil
+    }
+
     /// The newer releases among `sources`. `installed` returns the installed version, nil when the tool is absent or
     /// prints nothing readable; `releases` returns the upstream release tags, nil when they cannot be fetched.
     /// Pure, so tests can run it without a network or any installed tool.
@@ -92,7 +99,7 @@ public enum UpdateCheck {
                              releases: (UpdateSource) -> [String]?) -> [UpdateInfo] {
         sources.compactMap { src in
             guard let have = installed(src), let tags = releases(src) else { return nil }
-            let candidates = tags.compactMap { t in Version(t).map { (tag: t, version: $0) } }
+            let candidates = tags.filter(isSafeTag).compactMap { t in Version(t).map { (tag: t, version: $0) } }
                 .filter { !src.sameMajorOnly || $0.version.major == have.major }
             // Stable releases only, unless the installed one is itself a pre-release.
             let usable = candidates.filter { have.pre.isEmpty ? $0.version.pre.isEmpty : true }

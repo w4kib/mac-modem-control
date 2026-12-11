@@ -3,6 +3,30 @@ import XCTest
 @testable import ModemControlCore
 
 final class LauncherTests: XCTestCase {
+    func testProgramPathsOthersCouldHaveSwappedAreRefused() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let exe = dir.appendingPathComponent("direwolf")
+        try Data("#!/bin/sh\n".utf8).write(to: exe)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+        XCTAssertTrue(Launcher.isTrustedProgram(exe.path))
+        XCTAssertEqual(Launcher.find("direwolf", override: exe.path), exe.path)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o757], ofItemAtPath: exe.path)   // world-writable
+        XCTAssertFalse(Launcher.isTrustedProgram(exe.path))
+        XCTAssertNil(Launcher.find("direwolf", override: exe.path))
+        var s = Settings(); s.direwolfPath = exe.path
+        XCTAssertThrowsError(try Launcher.spec(for: .direwolf, settings: s)) { XCTAssertTrue("\($0)".contains("not trusted") || ($0 as? LaunchError).map { if case .invalid = $0 { true } else { false } } == true) }
+        XCTAssertThrowsError(try Launcher.toneSpec(for: .direwolf, settings: s, seconds: 1))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: exe.path)   // group-writable
+        XCTAssertFalse(Launcher.isTrustedProgram(exe.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: dir.path)   // swappable folder
+        XCTAssertFalse(Launcher.isTrustedProgram(exe.path))
+        XCTAssertTrue(Launcher.isTrustedProgram("/no/such/program"), "a missing file is reported as missing, not untrusted")
+    }
+
     func testVardefmDefaultsToWide() throws {
         let spec = try Launcher.spec(for: .vardefm, settings: Settings(), fileExists: { _ in true })
         XCTAssertEqual(Array(spec.arguments.prefix(3)), ["modem", "--mode", "wide"])
@@ -60,6 +84,56 @@ final class ConfigTests: XCTestCase {
         }
     }
 
+    /// Pat's config and our backup hold the Winlink password: they must stay 0600, as Pat writes them.
+    func testPatConfigAndBackupArePrivate() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cfg = dir.appendingPathComponent("config.json")
+        try Data(#"{"secure_login_password":"hunter2"}"#.utf8).write(to: cfg)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: cfg.path)
+        try ConfigRenderer.writeAll(Settings(), modem: .vardefm, direwolfConf: dir.appendingPathComponent("d.conf"),
+                                    patConfig: cfg, mercuryIni: dir.appendingPathComponent("m.ini"))
+        let mode = { (u: URL) in (try FileManager.default.attributesOfItem(atPath: u.path)[.posixPermissions] as? NSNumber)?.intValue }
+        let backup = cfg.appendingPathExtension("macmodemcontrol.bak")
+        XCTAssertEqual(try mode(cfg), 0o600)
+        XCTAssertEqual(try mode(backup), 0o600)
+        try ConfigRenderer.setPatPassword("new", patConfig: cfg)
+        XCTAssertEqual(try mode(cfg), 0o600)
+        XCTAssertEqual(ConfigRenderer.patPassword(patConfig: cfg), "new")
+
+        // Files left 0644 by an earlier version are tightened.
+        for u in [cfg, backup] { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: u.path) }
+        ConfigRenderer.restrictPatFiles(patConfig: cfg)
+        XCTAssertEqual(try mode(cfg), 0o600)
+        XCTAssertEqual(try mode(backup), 0o600)
+        // No temporary files are left behind.
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".tmp") }, [])
+    }
+
+    func testCallsignLocatorAndDeviceNamesAreValidated() throws {
+        for c in ["W1AW", "N0CALL", "W4KIB-15", "K1ABC/P", "w1aw-5"] { XCTAssertTrue(Settings.isValidCallsign(c), c) }
+        for c in ["", "AB", "W1AW\nCOMMENTCMD x", "W1AW X", "W1AW\"", "W1AW;id", "W1AW-123", "W1AW\n"] { XCTAssertFalse(Settings.isValidCallsign(c), c) }
+        for l in ["AA00", "FN31", "FN31pr", "fn31pr42"] { XCTAssertTrue(Settings.isValidLocator(l), l) }
+        for l in ["", "ZZ99", "FN3", "FN31pr\nX"] { XCTAssertFalse(Settings.isValidLocator(l), l) }
+        XCTAssertTrue(Settings.isValidDeviceName("USB PnP Sound Device"))
+        for n in ["", "USB\"\nPTT", "a\\b", "x\ry"] { XCTAssertFalse(Settings.isValidDeviceName(n), n) }
+
+        var bad = Settings(); bad.callsign = "W1AW\nCOMMENTCMD touch /tmp/x"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertThrowsError(try ConfigRenderer.writeAll(bad, direwolfConf: dir.appendingPathComponent("d.conf"),
+                                                         patConfig: dir.appendingPathComponent("c.json"), mercuryIni: dir.appendingPathComponent("m.ini")))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path), "nothing is written when a value is refused")
+        var badCard = Settings(); badCard.audioInput = "USB\"\nPTT CM108 /dev/x"
+        XCTAssertThrowsError(try ConfigRenderer.validate(badCard))
+        XCTAssertNoThrow(try ConfigRenderer.validate(Settings()))
+    }
+
+    func testSettingsFileIsPrivate() throws {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("s.json")
+        try SettingsStore(file: f).save(Settings())
+        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: f.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    }
+
     func testSettingsRoundTrip() throws {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("s.json")
         let store = SettingsStore(file: f)
@@ -78,6 +152,8 @@ final class InstallerTests: XCTestCase {
         XCTAssertTrue(text.contains("MERCURY_VERSION=\(Installer.mercuryVersion)"))
         XCTAssertTrue(text.contains("MERCURY_COMMIT=\(Installer.mercuryCommit)"))
         XCTAssertTrue(text.contains("DATA2G_VERSION=\(Installer.data2gVersion)"))
+        XCTAssertTrue(text.contains("VARDEFM_SHA256_ARM64=\(Installer.vardefmSHA.arm64)"))
+        XCTAssertTrue(text.contains("VARDEFM_SHA256_AMD64=\(Installer.vardefmSHA.amd64)"))
     }
 
     func testScriptsAreValidBash() throws {
@@ -677,6 +753,20 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertEqual(UpdateCheck.newer([src(.pat)], installed: { _ in Version("1.1.0-rc0") }, releases: { _ in tags }).count, 1)
     }
 
+    func testOnlyPlainVersionTagsAreSafe() {
+        for t in ["v1.2.3", "1.0.0-beta1", "4.7", "v1.0.0-rc.1", "V2.0"] { XCTAssertTrue(UpdateCheck.isSafeTag(t), t) }
+        for t in ["v1.0.0-beta2$(id)", "v1.0.0-a;b", "v1.0.0\n", "v1.0.0-`x`", "1.0.0-", "latest", "v1.0.0-a/b", "v1.0.0-'x'"] {
+            XCTAssertFalse(UpdateCheck.isSafeTag(t), t)
+        }
+    }
+
+    /// Git tags may hold shell metacharacters; the installer pastes the tag into bash, so such tags are never offered.
+    func testTagsWithShellCharactersAreNeverOffered() {
+        let d = src(.data2g)
+        XCTAssertTrue(UpdateCheck.newer([d], installed: { _ in Version("1.0.0-beta1") }, releases: { _ in ["v1.0.0-beta2$(id)"] }).isEmpty)
+        XCTAssertEqual(UpdateCheck.newer([d], installed: { _ in Version("1.0.0-beta1") }, releases: { _ in ["v1.0.0-beta3`id`", "v1.0.0-beta2"] }).first?.tag, "v1.0.0-beta2")
+    }
+
     func testData2gStaysOnItsMajorVersion() {
         // 0.x and 1.x cannot talk on the air, so 0.6.1 is not an update to 1.0.0-beta1, but 1.0.0 is.
         let d = src(.data2g)
@@ -695,7 +785,11 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertFalse(quiet.updateChecking)
         XCTAssertTrue(quiet.updates.isEmpty)
 
-        let station = Station(store: SettingsStore(file: dir.appendingPathComponent("none.json")), updateLookup: { _ in [info] })
+        XCTAssertFalse(Settings().checkForUpdates, "the app is offline until the user switches checking on")
+        let onStore = SettingsStore(file: dir.appendingPathComponent("on.json"))
+        var on = Settings(); on.checkForUpdates = true
+        try onStore.save(on)
+        let station = Station(store: onStore, updateLookup: { _ in [info] })
         station.checkForUpdates()
         for _ in 0..<100 where station.updateCheckedAt == nil { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(station.updates, [info])
@@ -724,7 +818,29 @@ final class UpdateInstallTests: XCTestCase {
         XCTAssertTrue(Installer.script(for: .direwolf, update: info(.direwolf, "1.8.1", "1.9.0")).contains("brew upgrade direwolf"))
     }
 
+    func testInstallerRefusesAnUnsafeTag() {
+        let evil = UpdateInfo(source: UpdateSource.all.first { $0.service == .data2g }!, installed: Version("1.0.0-beta1")!,
+                              latest: Version("1.0.0-beta2")!, tag: "v1.0.0-beta2$(touch /tmp/pwned)")
+        for s in Service.allCases {
+            let script = Installer.script(for: s, update: evil)
+            XCTAssertFalse(script.contains("pwned"), "\(s)")
+            XCTAssertTrue(script.contains("exit 1"), "\(s)")
+        }
+    }
+
+    func testVardefmInstallUsesThePinnedChecksumAndUpdateUsesUpstreams() {
+        let pinned = Installer.script(for: .vardefm)
+        XCTAssertTrue(pinned.contains(Installer.vardefmSHA.arm64))
+        XCTAssertTrue(pinned.contains(Installer.vardefmSHA.amd64))
+        XCTAssertFalse(pinned.contains("checksums.txt"))
+        let update = Installer.script(for: .vardefm, update: info(.vardefm, "0.3.3", "v0.3.4"))
+        XCTAssertTrue(update.contains("checksums.txt"))
+        XCTAssertFalse(update.contains(Installer.vardefmSHA.arm64))
+        XCTAssertTrue(update.contains("Not pinned"))
+    }
+
     func testPlainInstallStillUsesThePins() {
+        XCTAssertFalse(Installer.script(for: .vardefm).contains("Not pinned"))
         XCTAssertTrue(Installer.script(for: .pat).contains("pat@\(Installer.patVersion)"))
         XCTAssertTrue(Installer.script(for: .mercury).contains(Installer.mercuryCommit))
         XCTAssertFalse(Installer.script(for: .rigctld).contains("upgrade"))

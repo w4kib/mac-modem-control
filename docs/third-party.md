@@ -7,9 +7,9 @@ The app bundle and the DMG contain only this project's code and icon. Licenses w
 |---|---|---|---|
 | [Pat](https://github.com/la5nta/pat) | `go install` of the pinned tag | MIT | |
 | [Direwolf](https://github.com/wb2osz/direwolf) | Homebrew | GPL-2.0 | |
-| [VardeFM](https://github.com/notepid/vardeFM) | release download, checksum verified | Apache-2.0 or MIT | Not on-air compatible with real VARA FM. |
+| [VardeFM](https://github.com/notepid/vardeFM) | release download, pinned checksum | Apache-2.0 or MIT | Not on-air compatible with real VARA FM. |
 | [Mercury](https://github.com/Rhizomatica/mercury) | built on the user's Mac from the pinned commit | GPL-3.0 (its FreeDV code: LGPL-2.1) | |
-| [Data2G](https://github.com/arodland/Data2G) | release download, checksum verified | Artistic-2.0 plus an interface exception; includes Apache-2.0 code from Ion | See below. |
+| [Data2G](https://github.com/arodland/Data2G) | release download, pinned checksum | Artistic-2.0 plus an interface exception; includes Apache-2.0 code from Ion | See below. |
 | [Hamlib](https://github.com/Hamlib/Hamlib) (`rigctld`) | Homebrew | GPL-2.0 (`rigctld`), LGPL (library) | |
 | [ViewInspector](https://github.com/nalexn/ViewInspector) | Swift Package Manager, tests only | MIT | Not shipped in the app. |
 

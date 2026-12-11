@@ -178,8 +178,8 @@ struct ServiceHeader: View {
                 Button("Restart Pat for \(station.activeModem?.title ?? "no modem")") { station.restartPat() }
                     .buttonStyle(.borderedProminent).tint(.orange)
             }
-            if service == .pat, station.isRunning(.pat) {
-                Link("Open web UI", destination: URL(string: "http://\(station.settings.patHTTP)")!)
+            if service == .pat, station.isRunning(.pat), let url = URL(string: "http://\(station.settings.patHTTP)"), url.host != nil {
+                Link("Open web UI", destination: url)
             }
             if let u = station.update(for: service), station.isInstalled(service) {
                 Button(station.installing == service ? "Updating…" : "Update to \(u.latest)") { station.install(service, update: u) }

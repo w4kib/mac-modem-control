@@ -26,10 +26,38 @@ public enum LaunchError: Error, LocalizedError, Equatable {
 public enum Launcher {
     static let searchDirs = ["/opt/homebrew/bin", "/usr/local/bin", "~/go/bin", "~/bin", "/usr/bin"]
 
-    /// GUI apps do not inherit the shell PATH, so look in the usual places.
-    public static func find(_ name: String, override: String, fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
+    /// A program the app launches runs with the app's microphone permission, so a program path from the settings
+    /// is only used when other accounts cannot have swapped it: it must be owned by you or root, not writable by
+    /// group or others, and not in a world-writable directory. A path that does not exist passes here (the
+    /// caller reports it as missing).
+    public static func isTrustedProgram(_ path: String) -> Bool {
+        let fm = FileManager.default
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        guard let a = try? fm.attributesOfItem(atPath: real) else { return true }
+        let mode = (a[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        let owner = (a[.ownerAccountID] as? NSNumber)?.uint32Value ?? .max
+        guard owner == getuid() || owner == 0, mode & 0o022 == 0 else { return false }
+        let dir = (real as NSString).deletingLastPathComponent
+        if let d = try? fm.attributesOfItem(atPath: dir), let dm = (d[.posixPermissions] as? NSNumber)?.intValue,
+           dm & 0o002 != 0, dm & 0o1000 == 0 { return false }
+        return true
+    }
+
+    static func untrustedMessage(_ name: String, _ path: String) -> String {
+        "The \(name) path in Settings (\(path)) is not trusted: it must be owned by you, not writable by other users, and not in a world-writable folder. Fix its permissions (chmod go-w) or clear the path."
+    }
+
+    static func requireTrusted(_ name: String, _ override: String, fileExists: (String) -> Bool) throws {
+        guard !override.isEmpty else { return }
         let o = (override as NSString).expandingTildeInPath
-        if !override.isEmpty { return fileExists(o) ? o : nil }
+        if fileExists(o), !isTrustedProgram(o) { throw LaunchError.invalid(untrustedMessage(name, override)) }
+    }
+
+    /// GUI apps do not inherit the shell PATH, so look in the usual places.
+    public static func find(_ name: String, override: String, fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+                            trusted: (String) -> Bool = Launcher.isTrustedProgram) -> String? {
+        let o = (override as NSString).expandingTildeInPath
+        if !override.isEmpty { return fileExists(o) && trusted(o) ? o : nil }
         for d in searchDirs {
             let p = ((d as NSString).expandingTildeInPath as NSString).appendingPathComponent(name)
             if fileExists(p) { return p }
@@ -75,9 +103,11 @@ public enum Launcher {
                                 fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) throws -> LaunchSpec {
         switch service {
         case .direwolf:
+            try requireTrusted("direwolf", s.direwolfPath, fileExists: fileExists)
             guard let exe = find("direwolf", override: s.direwolfPath, fileExists: fileExists) else { throw LaunchError.notFound("direwolf") }
             return LaunchSpec(executable: exe, arguments: ["-t", "0", "-c", direwolfConf, "-x", tone.rawValue])
         case .vardefm:
+            try requireTrusted("vardefm", s.vardefmPath, fileExists: fileExists)
             guard let exe = find("vardefm", override: s.vardefmPath, fileExists: fileExists) else { throw LaunchError.notFound("vardefm") }
             return LaunchSpec(executable: exe, arguments: ["tone", "--audio-out", s.audioOutput, "--out-channel", s.audioOutChannel.rawValue,
                                                            "--ptt", s.vardefmPTT, "--freq", String(freqHz), "--level", num(level), "--seconds", String(seconds)])
@@ -97,7 +127,8 @@ public enum Launcher {
 
     static func num(_ d: Double) -> String { String(format: "%g", d) }
 
-    public static func spec(for service: Service, settings s: Settings, direwolfConf: String = Paths.direwolfConf.path, patConfig: String = Paths.patConfig.path, mercuryIni: String = Paths.mercuryIni.path, fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) throws -> LaunchSpec {
+    public static func spec(for service: Service, settings s: Settings, direwolfConf: String = Paths.direwolfConf.path, patConfig: String = Paths.patConfig.path, mercuryIni: String = Paths.mercuryIni.path, fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+                            trusted: (String) -> Bool = Launcher.isTrustedProgram) throws -> LaunchSpec {
         let (name, override) = switch service {
         case .direwolf: ("direwolf", s.direwolfPath)
         case .vardefm: ("vardefm", s.vardefmPath)
@@ -109,7 +140,11 @@ public enum Launcher {
         if service == .rigctld, s.rigDevice.isEmpty {
             throw LaunchError.invalid("Choose the radio's serial port in Rig Control settings first.")
         }
-        guard let exe = find(name, override: override, fileExists: fileExists) else { throw LaunchError.notFound(name) }
+        if !override.isEmpty {
+            let o = (override as NSString).expandingTildeInPath
+            if fileExists(o), !trusted(o) { throw LaunchError.invalid(untrustedMessage(name, override)) }
+        }
+        guard let exe = find(name, override: override, fileExists: fileExists, trusted: trusted) else { throw LaunchError.notFound(name) }
         let args: [String] = switch service {
         case .direwolf: ["-t", "0", "-a", String(s.direwolfStatsSeconds), "-c", direwolfConf]
         case .vardefm: ["modem", "--mode", s.vardefmMode.rawValue,
