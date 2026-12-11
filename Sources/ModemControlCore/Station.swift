@@ -125,7 +125,10 @@ public final class Station: ObservableObject {
     /// The Winlink password as Pat holds it (shown masked in the app; kept in Pat's config, not in our settings).
     @Published public var winlinkPassword = ""
 
-    public func loadPatPassword(patConfig: URL = Paths.patConfig) { winlinkPassword = ConfigRenderer.patPassword(patConfig: patConfig) }
+    public func loadPatPassword(patConfig: URL = Paths.patConfig) {
+        ConfigRenderer.restrictPatFiles(patConfig: patConfig)
+        winlinkPassword = ConfigRenderer.patPassword(patConfig: patConfig)
+    }
 
     /// Whether the call sign is still the N0CALL placeholder (or blank), which Winlink and the radio cannot use.
     public var callsignIsPlaceholder: Bool {
@@ -480,6 +483,10 @@ public final class Station: ObservableObject {
             return
         }
         let call = settings.callsign
+        guard Settings.isValidCallsign(call) else {
+            lastError = "The call sign \"\(call.prefix(20))\" is not valid, so the transmit test was not started."
+            return
+        }
         let session = TNCSession()
         testLog = ["Connecting to \(modem.title) on port \(commandPort(modem))"]
         do {

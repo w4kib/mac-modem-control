@@ -10,7 +10,7 @@ VardeFM mode, command port, PTT, tx gain, tx delay and tx tail; Mercury port, PT
 Mercury and Data2G are HF modems that only talk to their own kind; Pat reaches them through its VARA HF transport.
 Pat's config follows the running modem: starting a modem points Pat's transport address at it and sets Pat's `listen` list to that modem's transport (other entries such as telnet are kept). Pat reads its config only at start, so if Pat is already running the app shows a **Restart Pat** button.
 Mercury has no macOS command-line release, so Install builds the pinned commit from source (Xcode Command Line Tools; Homebrew hamlib if the tree does not vendor it).
-Data2G installs the pinned 1.0.0-beta1 macOS build (checksum verified) under Application Support.
+Data2G installs the pinned 1.0.0-beta1 macOS build (pinned checksum) under Application Support.
 **Rig Control** runs Hamlib's `rigctld` (Install uses Homebrew `hamlib`) on localhost for the radio's CAT cable: pick the model from Hamlib's list and the serial port.
 Set Mercury or Data2G's PTT to "CAT via rigctld" and starting the modem starts rigctld first; both reach it as Hamlib NET rigctl (model 2).
 Pat also gets the rig (frequency control) while such a modem runs; the modem keeps PTT. Before such a modem starts, the app checks that rigctld can really read the radio (a listening port is not enough) and restarts a silent rigctld once.
@@ -23,7 +23,7 @@ Direwolf and VardeFM have calibration tones (stop all modems first: the tone nee
 real connect frames to NOCALL over its command port; the ALC follows it. VardeFM offers both.
 ARDOP is not supported: ardopcf has no macOS audio backend. Only one modem can run at a time: starting a second shows a warning
 asking you to stop the running one first.
-At launch the app asks GitHub whether newer releases of the installed tools exist (switch it off under Pat > Settings > Updates) and flags them in the service's header. It only reports: pinned tools are updated by bumping `versions.env`.
+With the launch check switched on (off by default; Pat > Settings > Updates, or "Check now") the app asks GitHub whether newer releases of the installed tools exist and flags them in the service's header. An "Update to X" button installs that release. Updates are not pinned (they trust upstream's current release, see `SECURITY.md`); a fresh Install still gets what `versions.env` pins.
 
 Settings live in `~/Library/Application Support/MacModemControl/`; the app regenerates `direwolf.conf` there and merges its fields into `~/.config/pat/config.json` without touching your password.
 Tests (`make test`) need Xcode's XCTest.

@@ -2,12 +2,30 @@ import Foundation
 
 public enum ConfigError: Error, LocalizedError, Equatable {
     case patConfigUnreadable
+    case invalid(String)
     public var errorDescription: String? {
-        "Pat's config.json exists but is not valid JSON, so it was left alone (it holds your Winlink password). Fix or move it, then start again."
+        switch self {
+        case .patConfigUnreadable:
+            "Pat's config.json exists but is not valid JSON, so it was left alone (it holds your Winlink password). Fix or move it, then start again."
+        case .invalid(let m): m
+        }
     }
 }
 
 public enum ConfigRenderer {
+    /// Refuses values that would break out of a config line. Called before anything is written.
+    public static func validate(_ s: Settings) throws {
+        guard Settings.isValidCallsign(s.callsign) else {
+            throw ConfigError.invalid("The call sign \"\(s.callsign.prefix(20))\" is not valid: use letters and digits, optionally with -SSID (for example W1AW-5).")
+        }
+        guard Settings.isValidLocator(s.locator) else {
+            throw ConfigError.invalid("The grid locator \"\(s.locator.prefix(20))\" is not valid: use the form FN31 or FN31pr.")
+        }
+        for (label, name) in [("input", s.audioInput), ("output", s.audioOutput)] where !Settings.isValidDeviceName(name) {
+            throw ConfigError.invalid("The sound card \(label) name is empty or has quotes, backslashes or control characters. Pick the card again in the Audio panel.")
+        }
+    }
+
     public static func direwolf(_ s: Settings) -> String {
         let v20 = s.v20Addresses.isEmpty ? "" : "V20 \(s.v20Addresses.joined(separator: " "))\n"
         let ptt = s.direwolfPTT == .cm108 ? "PTT CM108" : "# PTT: none (the interface keys itself from the audio, or external keying)"
@@ -109,11 +127,44 @@ public enum ConfigRenderer {
         }
         root["secure_login_password"] = password
         try FileManager.default.createDirectory(at: patConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]).write(to: patConfig, options: .atomic)
+        try writePrivate(JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]), to: patConfig)
     }
+
+    /// Pat's config and our backup of it hold the Winlink password. Pat writes its file 0600; `Data.write(.atomic)`
+    /// would replace it with a new 0644 file, readable by every account in the `staff` group. This writes a 0600
+    /// temporary file beside the target and renames it over, so the content is never readable by others.
+    static func writePrivate(_ data: Data, to url: URL) throws {
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            throw error
+        }
+        guard rename(tmp.path, url.path) == 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            try? FileManager.default.removeItem(at: tmp)
+            throw POSIXError(code)
+        }
+    }
+
+    /// Make Pat's config and our backup of it private (0600). Earlier versions of this app left them 0644.
+    public static func restrictPatFiles(patConfig: URL = Paths.patConfig) {
+        for url in [patConfig, patBackup(patConfig)] where FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+    }
+
+    static func patBackup(_ patConfig: URL) -> URL { patConfig.appendingPathExtension("macmodemcontrol.bak") }
 
     /// Write the configs. Direwolf's and Mercury's are app-owned; Pat's is merged in place.
     public static func writeAll(_ s: Settings, modem: Service? = nil, direwolfConf: URL = Paths.direwolfConf, patConfig: URL = Paths.patConfig, mercuryIni: URL = Paths.mercuryIni) throws {
+        try validate(s)
         let fm = FileManager.default
         try fm.createDirectory(at: direwolfConf.deletingLastPathComponent(), withIntermediateDirectories: true)
         try direwolf(s).write(to: direwolfConf, atomically: true, encoding: .utf8)
@@ -124,9 +175,10 @@ public enum ConfigRenderer {
         let merged = try pat(s, existing: existing, modem: modem)
         if existing != nil {
             // One-time safety copy of the user's own config before we first rewrite it.
-            let backup = patConfig.appendingPathExtension("macmodemcontrol.bak")
-            if !fm.fileExists(atPath: backup.path) { try? existing?.write(to: backup, options: .atomic) }
+            let backup = patBackup(patConfig)
+            if !fm.fileExists(atPath: backup.path), let existing { try? writePrivate(existing, to: backup) }
         }
-        try merged.write(to: patConfig, options: .atomic)
+        try writePrivate(merged, to: patConfig)
+        restrictPatFiles(patConfig: patConfig)
     }
 }

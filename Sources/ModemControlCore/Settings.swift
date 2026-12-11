@@ -138,7 +138,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var outputVolumes: [String: Double] = [:]
 
     /// Look up newer releases of the modems, Pat and Hamlib on GitHub when the app starts. Off = fully offline.
-    public var checkForUpdates = true
+    /// Off by default: the app makes no network call unless you switch this on or press "Check now".
+    public var checkForUpdates = false
 
     // Pat
     public var patHTTP = "localhost:8080"
@@ -164,6 +165,23 @@ public struct Settings: Codable, Equatable, Sendable {
         vardefmTxDelay = 0.4
         vardefmTxTail = 0.1
         vardefmTxGain = 0.75
+    }
+
+    /// A call sign as the modems and Pat take it: letters and digits, an optional /portable suffix and -SSID.
+    /// Anything else (spaces, quotes, newlines) is refused, because these values are written into config files
+    /// and sent on a modem's command port.
+    public static func isValidCallsign(_ s: String) -> Bool {
+        s.range(of: #"\A[A-Za-z0-9]{3,8}(/[A-Za-z0-9]{1,3})?(-[0-9]{1,2})?\z"#, options: .regularExpression) != nil
+    }
+
+    /// A Maidenhead grid locator: AA00, AA00aa or AA00aa00.
+    public static func isValidLocator(_ s: String) -> Bool {
+        s.range(of: #"\A[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?\z"#, options: .regularExpression) != nil
+    }
+
+    /// A sound card name that is safe inside a quoted config line: no control characters, quotes or backslashes.
+    public static func isValidDeviceName(_ s: String) -> Bool {
+        !s.isEmpty && !s.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) || $0 == "\"" || $0 == "\\" }
     }
 
     /// `direwolfV20Calls` as valid, upper-case call signs (optionally with -SSID 0 to 15); anything else is dropped.
@@ -219,6 +237,7 @@ public struct SettingsStore {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try enc.encode(s).write(to: file, options: .atomic)
+        // Program paths in here are launched by the app, so other accounts must not be able to edit the file.
+        try ConfigRenderer.writePrivate(enc.encode(s), to: file)
     }
 }

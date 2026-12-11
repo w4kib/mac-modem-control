@@ -64,7 +64,7 @@ make pat        # terminal 2: Pat web UI at http://localhost:8080
 - VardeFM only connects to other VardeFM stations. It cannot reach real VARA FM gateways.
 - Calibration tones and transmit tests key the transmitter; the app keeps them off until you enable them and confirms each one.
 - ARDOP is not supported: ardopcf has no macOS audio backend.
-- Versions of the installed programs are pinned in `versions.env`. The app also checks GitHub at launch for newer releases and offers an Update button (switch it off under Pat > Settings > Updates; it is the only network call the app makes by itself).
+- Versions of the installed programs are pinned in `versions.env`. The app can check GitHub at launch for newer releases and offer an Update button. This is off by default; switch it on under Pat > Settings > Updates, or use "Check now". It is the only network call the app makes by itself.
 - Settings live in `~/Library/Application Support/MacModemControl/`. Your Winlink password stays in Pat's own config and is never written anywhere else by this project.
 - The app is distributed as a DMG, not through the App Store: the sandbox would forbid it from launching the modems and installers.
 

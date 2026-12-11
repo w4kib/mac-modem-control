@@ -9,6 +9,10 @@ public enum Installer {
     public static let data2gVersion = "1.0.0-beta1"
     static let data2gSHA = (arm64: "9de66105a69cab962bbfef4a16eec696fb1beac53b07a6621c874850aa05b3ba",
                             x86_64: "199b769531d1f6fd48d321e8f25bb492e1a545432688598df10a6fe066b9dd1a")
+    /// SHA-256 of the pinned VardeFM archives. Upstream's checksums.txt comes from the same release as the archive,
+    /// so it cannot catch a replaced asset; these pins can. Checked against the binary installed on 2026-12-08.
+    public static let vardefmSHA = (arm64: "4f2dd72f5b592bd826ac381858452cb06f9611bce78b1ae80d9c6d0699397c72",
+                                    amd64: "faca337cf137f319a310d6c6cb9449550757b2581a3ced4329ca989382d261c8")
 
     static let binDir = """
     BIN="$(brew --prefix 2>/dev/null)/bin"
@@ -17,9 +21,17 @@ public enum Installer {
 
     /// `update` installs that newer release instead of the pinned one. The pins stay as they are: they say what a
     /// fresh Install gets, and `versions.env` is bumped by hand once a newer release is trusted.
+    ///
+    /// The tag comes from GitHub and is pasted into a bash script, so a tag that is not a plain version
+    /// (`UpdateCheck.isSafeTag`) is refused here as well as in the update check.
     public static func script(for service: Service, update: UpdateInfo? = nil) -> String {
         let tag = update?.tag
         let head = "set -euo pipefail\nexport PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\n"
+        if let tag, !UpdateCheck.isSafeTag(tag) {
+            return head + "echo 'Refusing to install: the release tag is not a plain version number.'; exit 1\n"
+        }
+        // An update is not pinned: it trusts whatever upstream publishes under that tag now.
+        let unpinned = tag.map { "echo \"Not pinned: installing upstream's current release \($0)\"\n" } ?? ""
         switch service {
         case .direwolf:
             return head + """
@@ -27,7 +39,7 @@ public enum Installer {
             \(update == nil ? "brew list direwolf >/dev/null 2>&1 || brew install direwolf" : "brew update --quiet; brew upgrade direwolf")
             """
         case .pat:
-            return head + binDir + """
+            return head + unpinned + binDir + """
 
             if ! command -v go >/dev/null; then
               command -v brew >/dev/null || { echo "Go or Homebrew is required"; exit 1; }
@@ -38,7 +50,10 @@ public enum Installer {
             """
         case .mercury:
             // Upstream's macOS release is a GUI .dmg only, so build the command-line modem from the pinned commit.
-            return head + binDir + """
+            // The pin is checked; an update's tag can be moved upstream, so log the commit it pointed to.
+            let commitCheck = tag.map { "echo \"tag \($0) is commit $(git -C \"$tmp/src\" rev-parse HEAD)\"" }
+                ?? "[ \"$(git -C \"$tmp/src\" rev-parse HEAD)\" = \"\(mercuryCommit)\" ] || { echo \"fetched commit does not match the pin\"; exit 1; }"
+            return head + unpinned + binDir + """
 
             command -v git >/dev/null && command -v make >/dev/null && command -v cc >/dev/null \
               || { echo "Xcode Command Line Tools are required: xcode-select --install"; exit 1; }
@@ -47,7 +62,7 @@ public enum Installer {
             git init -q "$tmp/src"
             git -C "$tmp/src" fetch -q --depth 1 https://github.com/Rhizomatica/mercury.git \(tag.map { "refs/tags/" + $0 } ?? mercuryCommit)
             git -C "$tmp/src" checkout -q FETCH_HEAD
-            \(tag == nil ? "[ \"$(git -C \"$tmp/src\" rev-parse HEAD)\" = \"\(mercuryCommit)\" ] || { echo \"fetched commit does not match the pin\"; exit 1; }" : "")
+            \(commitCheck)
             if [ ! -d "$tmp/src/radio_io/hamlib-macos/lib" ]; then
               command -v brew >/dev/null || { echo "Homebrew is required for hamlib: https://brew.sh"; exit 1; }
               brew list hamlib >/dev/null 2>&1 || brew install hamlib
@@ -65,7 +80,7 @@ public enum Installer {
             sha="$(curl -fsSL "https://api.github.com/repos/arodland/Data2G/releases/tags/\(tag ?? "")" | /usr/bin/python3 -c 'import json,sys; n=sys.argv[1]; print(next((a["digest"][7:] for a in json.load(sys.stdin)["assets"] if a["name"]==n and a.get("digest","").startswith("sha256:")), ""))' "$name")"
             [ -n "$sha" ] || { echo "GitHub lists no checksum for $name"; exit 1; }
             """
-            return head + binDir + """
+            return head + unpinned + binDir + """
 
             case "$(uname -m)" in
               arm64) arch=arm64\(update == nil ? "; sha=\"" + data2gSHA.arm64 + "\"" : "") ;;
@@ -94,15 +109,25 @@ public enum Installer {
             \(update == nil ? "brew list hamlib >/dev/null 2>&1 || brew install hamlib" : "brew update --quiet; brew upgrade hamlib")
             """
         case .vardefm:
-            return head + binDir + """
+            // A pinned install checks the archive against vardefmSHA; an update has only upstream's checksums.txt.
+            let shaLookup = update == nil ? "" : """
+            curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt"
+            sha="$(awk -v n="$name" '$2 == n { print $1 }' "$tmp/checksums.txt")"
+            [ -n "$sha" ] || { echo "checksums.txt lists no checksum for $name"; exit 1; }
+            """
+            return head + unpinned + binDir + """
 
-            case "$(uname -m)" in arm64) arch=arm64 ;; x86_64) arch=amd64 ;; *) echo "unsupported arch"; exit 1 ;; esac
+            case "$(uname -m)" in
+              arm64) arch=arm64\(update == nil ? "; sha=\"" + vardefmSHA.arm64 + "\"" : "") ;;
+              x86_64) arch=amd64\(update == nil ? "; sha=\"" + vardefmSHA.amd64 + "\"" : "") ;;
+              *) echo "unsupported arch"; exit 1 ;;
+            esac
             tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
             base="https://github.com/notepid/vardeFM/releases/download/\(tag ?? "v" + vardefmVersion)"
             name="vardefm_\(tag.map { String($0.drop { $0 == "v" }) } ?? vardefmVersion)_darwin_${arch}.tar.gz"
             curl -fsSL -o "$tmp/$name" "$base/$name"
-            curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt"
-            ( cd "$tmp" && grep " $name\\$" checksums.txt | shasum -a 256 -c - )
+            \(shaLookup)
+            echo "$sha  $tmp/$name" | shasum -a 256 -c -
             mkdir "$tmp/x" && tar -xzf "$tmp/$name" -C "$tmp/x"
             bin="$(find "$tmp/x" -type f -name vardefm | head -1)"
             [ -n "$bin" ] || { echo "vardefm binary not found in archive"; exit 1; }

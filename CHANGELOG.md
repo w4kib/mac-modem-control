@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- Security: the app is offline by default. The launch update check is now off until you switch it on (Pat > Settings > Updates) or press "Check now"; a setting saved by an earlier version is kept.
+- Security: a program path set in Settings is used only if it is owned by you or root and not writable by other users or in a world-writable folder; the app's `settings.json` is private (0600). Programs the app launches inherit its microphone permission.
+- Security: call sign, grid locator and sound card names are validated before they are written into `direwolf.conf` or sent to a modem's command port, so a newline or quote can no longer inject a Direwolf directive. A bad value stops the start with a message.
+- Fix: a Pat address with a space or other invalid characters no longer crashes the app (the "Open web UI" link is simply left out).
+- Release: DMGs are built only from `v*` tags (the pull-request dry run is gone), only for a commit on `main`, in a `release` environment whose secrets only `v*` tag runs can use, and only an admin can create such a tag; there is no unsigned release any more. Actions are pinned to commit SHAs with Dependabot updates, and `scripts/protect-repo.sh` applies the branch, tag and environment protections.
+- Security: Pat's `config.json` (which holds the Winlink password) and its `config.json.macmodemcontrol.bak` backup are now written readable only by you (0600), as Pat writes them. Before, the app replaced Pat's 0600 file with a 0644 one, readable by every other account on the Mac. Files left that way are fixed when the app opens.
+- Security: Update only offers and installs releases whose tag is a plain version number. Git tags may contain shell characters, and the tag went into the install script, so a crafted upstream tag could have run commands on your Mac.
+- Security: Install now checks VardeFM's download against a SHA-256 pinned in this repo (`versions.env`, `make install` and the app), not against the `checksums.txt` from the same release, which would not catch a replaced download. Update still trusts upstream's current release, now says so in its log, and logs the commit a Mercury tag pointed to. `SECURITY.md` describes the difference.
 
 ## 0.1.0 - 2026-12-11
 - App: the bundle identifier is now `com.w4kib.macmodemcontrol` (was `net.kevinball.macmodemcontrol`; nothing had been released under the old one).
