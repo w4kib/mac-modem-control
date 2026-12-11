@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# PR runs are cancelled when superseded; runs on main never are.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    name: Swift
+    # Apple Silicon macOS: the app targets macOS 14+, and XCTest needs Xcode, which the runner image has.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Build
+        run: swift build
+
+      # The suite cannot run on the developer's Mac (Command Line Tools only, no XCTest), so CI is where it runs.
+      # The UI tests also render every panel offscreen into PNGs, uploaded below for review.
+      - name: Test
+        env:
+          SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
+        run: swift test
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots-${{ github.sha }}
+          path: screenshots
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Shell scripts are valid bash
+        run: |
+          for f in scripts/*.sh; do bash -n "$f" && echo "ok $f"; done
+
+      - name: Build the app bundle
+        run: make app
+
+      - name: Zip the app
+        run: ditto -c -k --keepParent build/MacModemControl.app MacModemControl.zip
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacModemControl-${{ github.sha }}
+          path: MacModemControl.zip
+          retention-days: 14
