@@ -11,5 +11,5 @@ Install and run Pat Winlink, Direwolf and VardeFM on a Mac (Apple Silicon first)
 - Pat has no macOS arm64 release, so install builds it with `go install`.
 - Versions are pinned in `versions.env`. Personal values live in `config.env` (gitignored).
 - Calibration tone commands key the transmitter. Never run them without a dummy load or a quiet frequency.
-- Only Command Line Tools are installed here: no Xcode, so `@State`/`@Test` macros and XCTest are unavailable locally. Use `ObservableObject` instead of `@State`; tests run in CI/Xcode only.
+- Xcode is installed here (checked 2026-12-11), so `swift test` runs the whole XCTest suite locally as well as in CI; run it before opening a PR. The code uses `ObservableObject` rather than the newer observation macros; keep to that.
 - `Installer.patVersion`/`vardefmVersion` must match `versions.env` (a test checks it).
