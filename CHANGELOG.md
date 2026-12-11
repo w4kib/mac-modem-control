@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.1.2 - 2026-12-11
+- Release: fix the check that a release tag is on `main`, which failed on the first v0.1.1 run before anything was signed. 0.1.1 was never published; 0.1.2 is the first release with the security fixes.
+
 ## 0.1.1 - 2026-12-11
 - Security: the app is offline by default. The launch update check is now off until you switch it on (Pat > Settings > Updates) or press "Check now"; a setting saved by an earlier version is kept.
 - Security: a program path set in Settings is used only if it is owned by you or root and not writable by other users or in a world-writable folder; the app's `settings.json` is private (0600). Programs the app launches inherit its microphone permission.
