@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.1.1 - 2026-12-11
 - Security: the app is offline by default. The launch update check is now off until you switch it on (Pat > Settings > Updates) or press "Check now"; a setting saved by an earlier version is kept.
 - Security: a program path set in Settings is used only if it is owned by you or root and not writable by other users or in a world-writable folder; the app's `settings.json` is private (0600). Programs the app launches inherit its microphone permission.
 - Security: call sign, grid locator and sound card names are validated before they are written into `direwolf.conf` or sent to a modem's command port, so a newline or quote can no longer inject a Direwolf directive. A bad value stops the start with a message.
