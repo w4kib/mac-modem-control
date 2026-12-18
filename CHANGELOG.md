@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fix: the full installer (Install in the app, `make install`) works on macOS.
 
 ## 0.1.2 - 2026-12-11
 - Release: fix the check that a release tag is on `main`, which failed on the first v0.1.1 run before anything was signed. 0.1.1 was never published; 0.1.2 is the first release with the security fixes.
